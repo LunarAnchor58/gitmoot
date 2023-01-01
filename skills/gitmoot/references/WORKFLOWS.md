@@ -1,0 +1,376 @@
+# Gitmoot Workflows
+
+## First Repo Setup
+
+1. Confirm the repo identity and GitHub auth.
+2. Start the daemon for the repo.
+3. Start or subscribe at least one agent.
+4. Verify the agent is healthy before asking PR comments to route jobs.
+
+```sh
+gh repo view --json nameWithOwner
+gh auth status
+gitmoot daemon start --repo owner/repo
+gitmoot agent start reviewer --runtime codex --repo owner/repo --role reviewer --capability ask --capability review --start-daemon
+gitmoot agent doctor reviewer
+```
+
+## Review Agent From A PR Comment
+
+1. Register a reviewer agent for the target repo.
+2. Ensure the daemon watches the same repo.
+3. Comment on the PR.
+4. Inspect job status if no result appears.
+
+```text
+/gitmoot reviewer review
+```
+
+```sh
+gitmoot job list --repo owner/repo
+gitmoot job show <job-id>
+gitmoot job events <job-id>
+```
+
+## Built-In Thermo Review Agent
+
+Use the thermo template for strict review-only work. It should not implement code
+or request implementation capability.
+
+```sh
+gitmoot agent template update thermo-nuclear-code-quality-review
+gitmoot agent start thermo-review --runtime codex --repo owner/repo --template thermo-nuclear-code-quality-review --start-daemon
+```
+
+PR comment:
+
+```text
+/gitmoot thermo-review review
+```
+
+## Custom Prompt Agent
+
+Use custom prompt agent templates for project-specific reviewers or helpers.
+
+```sh
+mkdir -p agents
+gitmoot agent template draft frontend-reviewer --output agents/frontend-reviewer.md
+$EDITOR agents/frontend-reviewer.md
+gitmoot agent template validate agents/frontend-reviewer.md
+gitmoot agent template add frontend-reviewer --file agents/frontend-reviewer.md
+gitmoot agent start frontend-reviewer \
+  --runtime codex \
+  --repo owner/repo \
+  --template frontend-reviewer \
+  --role reviewer \
+  --capability ask \
+  --capability review
+```
+
+Custom template content is snapshotted into local Gitmoot state. After editing the
+source template file, run `gitmoot agent template diff <id>` and `gitmoot agent template update
+<id>` before expecting new jobs to use the changed prompt.
+
+## Current-Chat Planner
+
+Use the same `planner` template in the current Codex or Claude chat when the
+user wants a fast implementation plan and the current session already has the
+repo context. Load the prompt with `gitmoot agent prompt planner` when it is
+cached, or read the packaged `agent-templates/planner.md` instructions from the
+Gitmoot skill package. Inspect only the relevant files, use web search only for
+current external contracts or best-practice claims, and return the plan directly
+in chat.
+
+```text
+Use the Gitmoot planner here. Write a task-by-task implementation plan for this feature.
+```
+
+If the user asks for a standard goal file, read the canonical goal template and
+write the goal file. Do not create a goal file unless explicitly requested.
+
+## Current-Chat Custom Agent Prompt
+
+Use a registered agent or custom template in the current chat when the user says
+something like:
+
+```text
+Use frontend-reviewer here. Review this diff.
+```
+
+Resolve and load the prompt with:
+
+```sh
+gitmoot agent prompt frontend-reviewer
+```
+
+Treat the returned content as instructions for the current chat. This is prompt
+import, not true system-prompt injection, and it does not create a Gitmoot job,
+start a daemon, resume a runtime session, or post a PR comment. If the user
+wants tracked background execution, use `gitmoot agent ask <agent> --background`
+instead.
+
+## Current-Chat Template Capture
+
+Use template capture when the user wants to turn a successful visible Codex or
+Claude Code conversation into a reusable agent template.
+
+```text
+Use Gitmoot to capture this session as agent template release-planner. Draft only.
+```
+
+The current chat reads `references/TEMPLATE_CAPTURE.md`, extracts durable
+workflow rules from visible conversation context and inspected files, and writes
+or returns a draft. It must not route the request through `gitmoot agent ask`,
+start a daemon, queue a job, or install/replace a template without explicit user
+approval.
+
+For a blank starting point, scaffold the required sections:
+
+```sh
+gitmoot agent template draft release-planner
+```
+
+After the user reviews the draft:
+
+```sh
+gitmoot agent template validate .gitmoot/templates/release-planner.md
+gitmoot agent template add release-planner --file .gitmoot/templates/release-planner.md
+gitmoot agent prompt release-planner
+```
+
+The capture pieces are distinct:
+
+- `agent template draft`: scaffold a blank structure.
+- "capture here": current chat fills that structure from visible context.
+- `agent template validate`: structural check.
+- `agent template add`: install a snapshot.
+- `agent prompt`: reuse the installed prompt in the current chat.
+- `agent start --template`: create a runnable background agent instance.
+
+## Background Planner Agent
+
+Use the planner template when the user wants a structured implementation plan or a
+standard Gitmoot goal file to run as a tracked Gitmoot background agent job.
+
+```sh
+gitmoot agent template update planner
+gitmoot agent start project-planner \
+  --runtime codex \
+  --repo owner/repo \
+  --path . \
+  --template planner \
+  --start-daemon
+```
+
+Ask from a PR comment:
+
+```text
+/gitmoot project-planner ask Write a task-by-task implementation plan for this feature, then create the goal file prompt.
+```
+
+Ask directly from a local Codex or Claude Code chat by having the runtime call
+the Gitmoot CLI when the user explicitly wants a registered background-capable
+agent path:
+
+```sh
+gitmoot agent ask project-planner --repo owner/repo --background "Write a task-by-task implementation plan for this feature, then create the goal file prompt."
+gitmoot job watch <job-id>
+```
+
+If the Codex plugin exposes a Gitmoot command bridge in chat, the equivalent
+form is `$gitmoot:gitmoot agent ask project-planner --repo owner/repo --background "..."`. The
+important part is that background planner work goes through `gitmoot agent ask`;
+fast "here" planning stays in the current chat and uses `gitmoot agent prompt`
+only to read prompt content.
+
+If the planner writes a goal file and the user wants Gitmoot to track it, import
+it explicitly:
+
+```sh
+gitmoot goal import --file GOAL-feature.md --repo owner/repo
+```
+
+## SkillOpt Train Mode
+
+Use `gitmoot skillopt train` when a user wants Gitmoot to enforce the complete
+template-learning loop. Use low-level `skillopt review`, `feedback`, `export`,
+`import`, and `candidate` commands only for advanced/debug work, custom
+research runs, or one-step recovery.
+
+```sh
+gitmoot skillopt train start \
+  --template planner \
+  --session planner-train \
+  --repo owner/product \
+  --workspace-repo owner/product-workspace \
+  --preview-repo owner/product-previews \
+  --request "Improve release planning answers from reviewer feedback" \
+  --items-file train-items.yml \
+  --mode explore \
+  --exploration-level high \
+  --options 4 \
+  --preferred-gate hard_then_soft \
+  --yes
+
+gitmoot skillopt train status --session planner-train
+gitmoot skillopt train continue --session planner-train
+```
+
+Train sessions contain one or more iterations. Each iteration pins a base
+template version, owns one eval review run, stores workspace/preview metadata,
+collects ranked or A/B feedback, exports a training package, imports one
+pending optimizer candidate, and records an explicit promote/reject/abandon
+decision. The next iteration starts only through:
+
+```sh
+gitmoot skillopt train continue --session planner-train --start-next
+```
+
+If the previous candidate was promoted, the promoted candidate version becomes
+the next base. Rejections require a reason. Manual append-style next iterations
+are not part of the train workflow.
+
+Preview modes are explicit. Text-only sessions use `preview.mode=none`,
+`preview.renderer=none`, and `preview.publisher=none`; GitHub issues contain
+inline review content. Landing-page preview sessions use
+`--preview-repo owner/previews`, which defaults to `preview.mode=required`,
+`preview.renderer=vue-vite`, `preview.publisher=github-pages`, and
+`review.expected_repo=owner/previews`. Register the preview checkout first:
+
+```sh
+gitmoot repo add owner/previews --path /path/to/previews
+```
+
+Run `train continue` once to generate Vue/Vite bundles and a second time to
+publish GitHub Pages previews and create the human review issue. Required
+previews block inline fallback until every option has `preview_url`; optional
+previews use URLs when present and fall back to inline Markdown only when
+preview publication is unavailable.
+
+Check `gh auth status --hostname github.com` and
+`gh repo view owner/previews --json nameWithOwner` before GitHub-backed review
+publication or watching. Gitmoot preflights GitHub issue/comment operations,
+but preview publication can push Pages files before a later review issue
+preflight fails.
+
+Required Vue/Vite options are validated immediately. An actionable preview
+bundle validation failure retries that option once while keeping valid sibling
+options. GitHub Pages publication records `preview_commit`, `preview_status`,
+and `preview_status_reason`; review links can show `open`,
+`pending deployment`, `failed deployment`, or `stale deployment`. Existing
+review links keep their recorded status label; `train continue` skips options
+that already have a preview URL.
+
+Low-level GitHub feedback publish/sync commands enforce the train run's expected
+review repo. Candidate decisions are explicit: promote, reject with a reason,
+wait, or reject and `--start-next` to keep improving. LaTeX/PDF, Storybook,
+notebook, image, and other preview types are future adapters, not current
+renderer/publisher pairs.
+
+Run the deterministic smoke before changing train behavior:
+
+```sh
+scripts/skillopt-train-smoke.sh
+```
+
+## SkillOpt Ranked Exploration
+
+Use ranked exploration when a template needs broad search before final
+validation. Keep final promotion decisions on fresh A/B validation items unless
+the user explicitly asks for a different evaluation design.
+
+1. Explore with four to six diverse options per item.
+2. Rank every option and capture useful/rejected traits.
+3. Refine with two to three combined candidates once a direction stabilizes.
+4. Distill the accumulated feedback into a candidate template.
+5. Validate current template vs candidate on fresh A/B items.
+
+Landing-page example:
+
+```sh
+gitmoot skillopt review create \
+  --template landing-page-designer \
+  --repo owner/gitmoot-web \
+  --run landing-page-explore-001 \
+  --mode explore \
+  --exploration-level high \
+  --options 4
+
+gitmoot skillopt review item add \
+  --run landing-page-explore-001 \
+  --item hero-001 \
+  --title "Gitmoot landing page hero" \
+  --option a=previews/hero-a.md \
+  --option b=previews/hero-b.md \
+  --option c=previews/hero-c.md \
+  --option d=previews/hero-d.md
+
+gitmoot skillopt feedback markdown export \
+  --run landing-page-explore-001 \
+  --output .gitmoot/evals/landing-page-explore-001
+```
+
+Non-visual writing tasks use the same shape with text artifacts:
+
+```sh
+gitmoot skillopt review create \
+  --template x-post-writer \
+  --repo owner/content-workflows \
+  --run x-post-style-explore-001 \
+  --mode explore \
+  --options 5
+
+gitmoot skillopt review item add \
+  --run x-post-style-explore-001 \
+  --item thread-hook-001 \
+  --option a=posts/hook-a.txt \
+  --option b=posts/hook-b.txt \
+  --option c=posts/hook-c.txt \
+  --option d=posts/hook-d.txt \
+  --option e=posts/hook-e.txt
+```
+
+After importing feedback, inspect:
+
+```sh
+gitmoot skillopt review status --run landing-page-explore-001
+```
+
+Only run the external optimizer when the user wants a candidate update and the
+status recommendation is stable enough for the current phase. Do not run heavy
+SkillOpt optimization after every tiny feedback round by default.
+
+## Execution Model
+
+Use `here` when the current chat should answer directly from the Gitmoot skill.
+Use `background` when Gitmoot should create a tracked job, store events, and run
+through a runtime adapter.
+
+Background jobs are scheduled against three distinct resources:
+
+- repo checkout mutexes for daemon ticks that use the same local checkout;
+- runtime session locks keyed as `runtime:<runtime>:<runtime_ref>` for Codex
+  and Claude delivery;
+- branch locks for implementation ownership and merge safety.
+
+The daemon default is `--workers 1`. Users can raise it when jobs target
+different runtime sessions, managed agent types with `max_background` greater
+than one, or forkable temporary workers. By default `[parallel_sessions]` uses
+`same_session = "fork_temp_session"`, `merge_back = "summary"`,
+`max_temp_sessions_per_agent = 4`, and
+`eligible_actions = ["ask", "review", "implement"]`. Same-checkout work remains
+serialized; same-runtime Codex/Claude jobs can fork only when the action is
+eligible and implementation jobs have a safe task worktree.
+
+## Multi-Repo Work
+
+Agents are global identities with explicit per-repo access. When working across
+multiple repos, always pass `--repo owner/repo` to status, daemon, job, and event
+commands so jobs are routed in the correct repository context.
+
+```sh
+gitmoot agent allow reviewer --repo owner/project-a
+gitmoot agent allow reviewer --repo owner/project-b
+gitmoot status --repo owner/project-a
+gitmoot status --repo owner/project-b
+```
